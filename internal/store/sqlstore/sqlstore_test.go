@@ -461,6 +461,43 @@ func TestSQLiteStoreSearchMemoriesEscapesFTSQuerySyntax(t *testing.T) {
 	}
 }
 
+func TestSQLiteStoreSearchMemoriesHandlesNaturalLanguageQuestions(t *testing.T) {
+	store, cleanup := newSQLiteStore(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	entity, err := store.CreateEntity(ctx, elephas.CreateEntityParams{Name: "Charlie", Type: elephas.EntityTypePerson})
+	if err != nil {
+		t.Fatalf("create entity: %v", err)
+	}
+
+	memory, err := store.CreateMemory(ctx, elephas.CreateMemoryParams{
+		EntityID:   entity.ID,
+		Content:    "Charlie likes chocolate.",
+		Category:   elephas.MemoryCategoryPreference,
+		Confidence: 1,
+	})
+	if err != nil {
+		t.Fatalf("create memory: %v", err)
+	}
+
+	results, err := store.SearchMemories(ctx, elephas.SearchQuery{Query: "Does Charlie like chocolate?", Limit: 10})
+	if err != nil {
+		t.Fatalf("search natural language question: %v", err)
+	}
+	if len(results) != 1 || results[0].Memory.ID != memory.ID {
+		t.Fatalf("expected natural language question to retrieve chocolate preference, got %+v", results)
+	}
+
+	emptyIntentResults, err := store.SearchMemories(ctx, elephas.SearchQuery{Query: "Does this person like?", Limit: 10})
+	if err != nil {
+		t.Fatalf("search stopword-only question: %v", err)
+	}
+	if len(emptyIntentResults) != 0 {
+		t.Fatalf("expected stopword-only question to return no results, got %+v", emptyIntentResults)
+	}
+}
+
 func newSQLiteStore(t *testing.T) (*Store, func()) {
 	return newSQLiteStoreWithOptions(t)
 }

@@ -338,6 +338,27 @@ func TestRouterIngestSearchContextPathAndIngestSourceLookup(t *testing.T) {
 		t.Fatalf("expected search result to include entity relationships")
 	}
 
+	groupedSearchResponse := searchMemoryGroupsViaAPI(t, handler, map[string]any{
+		"q":        "dark mode",
+		"group_by": "category",
+		"limit":    10,
+	})
+	if len(groupedSearchResponse.Results) != 1 {
+		t.Fatalf("expected grouped search to preserve flat results, got %d", len(groupedSearchResponse.Results))
+	}
+	if len(groupedSearchResponse.Groups) != 1 || groupedSearchResponse.Groups[0].Key != "category:fact" {
+		t.Fatalf("expected grouped search to group by category, got %+v", groupedSearchResponse.Groups)
+	}
+
+	foodPreferences := searchPreferenceStringsViaAPI(t, handler, map[string]any{
+		"q":         "food preferences",
+		"entity_id": subject.ID,
+		"limit":     10,
+	})
+	if len(foodPreferences) != 0 {
+		t.Fatalf("expected no food preferences for dark-mode ingest fixture, got %+v", foodPreferences)
+	}
+
 	contextValue := getEntityContextViaAPI(t, handler, subject.ID, 1)
 	if len(contextValue.Relationships) != 1 {
 		t.Fatalf("expected entity context to include the ingest-created relationship")
@@ -389,6 +410,45 @@ func TestRouterIngestRequestLoggingIncludesRequestID(t *testing.T) {
 	}
 	if !strings.Contains(logOutput, `"path":"/v1/ingest"`) {
 		t.Fatalf("expected ingest path in request log, got %s", logOutput)
+	}
+}
+
+func TestRouterSearchPreferenceStringsReturnsContentArray(t *testing.T) {
+	handler, cleanup := newTestRouter(t, "", fakeExtractor{})
+	defer cleanup()
+
+	subject := createEntityViaAPI(t, handler, map[string]any{
+		"name": "Charlie",
+		"type": "person",
+	})
+
+	for _, content := range []string{"can't stand cilantro", "chinese buffets", "all beef hot dogs"} {
+		_ = createMemoryViaAPI(t, handler, map[string]any{
+			"entity_id":  subject.ID,
+			"content":    content,
+			"category":   "preference",
+			"confidence": 1,
+			"metadata":   map[string]any{"topics": []string{"food"}},
+		})
+	}
+	_ = createMemoryViaAPI(t, handler, map[string]any{
+		"entity_id":  subject.ID,
+		"content":    "food truck event",
+		"category":   "event",
+		"confidence": 1,
+		"metadata":   map[string]any{"topics": []string{"food"}},
+	})
+
+	response := searchPreferenceStringsViaAPI(t, handler, map[string]any{
+		"q":         "food preferences",
+		"entity_id": subject.ID,
+		"limit":     10,
+	})
+	if len(response) != 3 {
+		t.Fatalf("expected three food preferences, got %+v", response)
+	}
+	if response[0] != "all beef hot dogs" && response[0] != "chinese buffets" && response[0] != "can't stand cilantro" {
+		t.Fatalf("expected content-only preference array, got %+v", response)
 	}
 }
 
@@ -689,6 +749,30 @@ func searchMemoriesViaAPI(t *testing.T, handler http.Handler, payload map[string
 	var results []elephas.MemorySearchResult
 	decodeResponse(t, rr.Body.Bytes(), &results)
 	return results
+}
+
+func searchMemoryGroupsViaAPI(t *testing.T, handler http.Handler, payload map[string]any) elephas.MemorySearchResponse {
+	t.Helper()
+	req := newAuthenticatedRequest(t, http.MethodPost, "/v1/memories/search/grouped", payload)
+	rr := serveRequest(handler, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected grouped search to return 200, got %d: %s", rr.Code, rr.Body.String())
+	}
+	var response elephas.MemorySearchResponse
+	decodeResponse(t, rr.Body.Bytes(), &response)
+	return response
+}
+
+func searchPreferenceStringsViaAPI(t *testing.T, handler http.Handler, payload map[string]any) []string {
+	t.Helper()
+	req := newAuthenticatedRequest(t, http.MethodPost, "/v1/memories/preferences/search", payload)
+	rr := serveRequest(handler, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected preference string search to return 200, got %d: %s", rr.Code, rr.Body.String())
+	}
+	var response []string
+	decodeResponse(t, rr.Body.Bytes(), &response)
+	return response
 }
 
 func findPathViaAPI(t *testing.T, handler http.Handler, payload map[string]any) struct {

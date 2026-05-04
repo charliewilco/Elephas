@@ -87,6 +87,7 @@ type CandidateMemory struct {
 	Content          string            `json:"content"`
 	Category         MemoryCategory    `json:"category"`
 	Confidence       float64           `json:"confidence"`
+	Topics           []string          `json:"topics,omitempty"`
 	Subject          *CandidateEntity  `json:"subject,omitempty"`
 	RelatedEntities  []CandidateEntity `json:"related_entities,omitempty"`
 	RelationshipType string            `json:"relationship_type,omitempty"`
@@ -123,6 +124,39 @@ type MemorySearchResult struct {
 	Score         float64                `json:"score"`
 	Entity        *Entity                `json:"entity,omitempty"`
 	Relationships []ResolvedRelationship `json:"relationships,omitempty"`
+}
+
+type MemorySearchGroupBy string
+
+const (
+	MemorySearchGroupByAuto     MemorySearchGroupBy = "auto"
+	MemorySearchGroupByCategory MemorySearchGroupBy = "category"
+	MemorySearchGroupByEntity   MemorySearchGroupBy = "entity"
+	MemorySearchGroupByTopic    MemorySearchGroupBy = "topic"
+)
+
+type MemorySearchGroup struct {
+	Key      string               `json:"key"`
+	Label    string               `json:"label"`
+	Count    int                  `json:"count"`
+	Score    float64              `json:"score"`
+	Results  []MemorySearchResult `json:"results"`
+	Entity   *Entity              `json:"entity,omitempty"`
+	Category *MemoryCategory      `json:"category,omitempty"`
+	Topic    string               `json:"topic,omitempty"`
+}
+
+type MemorySearchResponse struct {
+	Results []MemorySearchResult `json:"results"`
+	Groups  []MemorySearchGroup  `json:"groups"`
+}
+
+type PreferenceSearchQuery struct {
+	Query          string
+	Topic          string
+	EntityID       *uuid.UUID
+	IncludeExpired bool
+	Limit          int
 }
 
 type PathNode struct {
@@ -182,6 +216,7 @@ type SearchQuery struct {
 	Categories           []MemoryCategory
 	IncludeExpired       bool
 	IncludeEntityContext bool
+	GroupBy              MemorySearchGroupBy
 	Limit                int
 }
 

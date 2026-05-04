@@ -133,12 +133,14 @@ Each item must follow this schema:
   "content": "atomic fact",
   "category": "preference|fact|relationship|event|instruction",
   "confidence": 0.0,
+  "topics": ["short snake_case topic labels"],
   "subject": {"name": "entity name", "type": "person|organization|place|concept|object|agent"},
   "related_entities": [{"name": "entity name", "type": "person|organization|place|concept|object|agent"}],
   "relationship_type": "snake_case relationship label"
 }
 Rules:
 - Emit one item per discrete fact.
+- Add 1-3 specific topic labels that make retrieval/grouping easy, for example "chocolate", "travel", "food", or "work_style".
 - Use "relationship" category only when the fact implies an explicit edge between the subject and one or more related entities.
 - Omit relationship_type unless the fact expresses a relationship.
 - Prefer specific, atomic facts over summaries.

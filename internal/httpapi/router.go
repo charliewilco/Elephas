@@ -49,6 +49,8 @@ func New(service *elephas.Service, cfg config.Config, logger *slog.Logger, readi
 	mux.HandleFunc("DELETE /v1/memories/{id}", router.handleDeleteMemory)
 	mux.HandleFunc("GET /v1/memories", router.handleListMemories)
 	mux.HandleFunc("POST /v1/memories/search", router.handleSearchMemories)
+	mux.HandleFunc("POST /v1/memories/search/grouped", router.handleSearchMemoryGroups)
+	mux.HandleFunc("POST /v1/memories/preferences/search", router.handleSearchPreferenceStrings)
 
 	mux.HandleFunc("POST /v1/entities", router.handleCreateEntity)
 	mux.HandleFunc("GET /v1/entities/{id}", router.handleGetEntity)
@@ -283,6 +285,64 @@ func (r *Router) handleSearchMemories(w http.ResponseWriter, req *http.Request) 
 		IncludeExpired:       body.IncludeExpired,
 		IncludeEntityContext: body.IncludeEntityContext,
 		Limit:                body.Limit,
+	})
+	if err != nil {
+		writeError(w, req, r.logger, statusForError(err), err)
+		return
+	}
+	writeJSON(w, http.StatusOK, results)
+}
+
+func (r *Router) handleSearchMemoryGroups(w http.ResponseWriter, req *http.Request) {
+	var body struct {
+		Query                string                      `json:"q"`
+		EntityID             *uuid.UUID                  `json:"entity_id"`
+		Categories           []elephas.MemoryCategory    `json:"categories"`
+		IncludeExpired       bool                        `json:"include_expired"`
+		IncludeEntityContext bool                        `json:"include_entity_context"`
+		GroupBy              elephas.MemorySearchGroupBy `json:"group_by"`
+		Limit                int                         `json:"limit"`
+	}
+	if err := decodeJSON(req, &body); err != nil {
+		writeError(w, req, r.logger, http.StatusBadRequest, err)
+		return
+	}
+
+	response, err := r.service.SearchMemoryGroups(req.Context(), elephas.SearchQuery{
+		Query:                body.Query,
+		EntityID:             body.EntityID,
+		Categories:           body.Categories,
+		IncludeExpired:       body.IncludeExpired,
+		IncludeEntityContext: body.IncludeEntityContext,
+		GroupBy:              body.GroupBy,
+		Limit:                body.Limit,
+	})
+	if err != nil {
+		writeError(w, req, r.logger, statusForError(err), err)
+		return
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (r *Router) handleSearchPreferenceStrings(w http.ResponseWriter, req *http.Request) {
+	var body struct {
+		Query          string     `json:"q"`
+		Topic          string     `json:"topic"`
+		EntityID       *uuid.UUID `json:"entity_id"`
+		IncludeExpired bool       `json:"include_expired"`
+		Limit          int        `json:"limit"`
+	}
+	if err := decodeJSON(req, &body); err != nil {
+		writeError(w, req, r.logger, http.StatusBadRequest, err)
+		return
+	}
+
+	results, err := r.service.SearchPreferenceStrings(req.Context(), elephas.PreferenceSearchQuery{
+		Query:          body.Query,
+		Topic:          body.Topic,
+		EntityID:       body.EntityID,
+		IncludeExpired: body.IncludeExpired,
+		Limit:          body.Limit,
 	})
 	if err != nil {
 		writeError(w, req, r.logger, statusForError(err), err)

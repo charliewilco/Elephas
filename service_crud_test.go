@@ -175,6 +175,119 @@ func TestServiceCacheInvalidationOnMutations(t *testing.T) {
 	}
 }
 
+func TestServiceSearchMemoryGroupsByTopic(t *testing.T) {
+	store, cleanup := newTestSQLiteStore(t)
+	defer cleanup()
+
+	service := elephas.NewService(store)
+	ctx := context.Background()
+
+	entity, err := service.CreateEntity(ctx, elephas.CreateEntityParams{Name: "Charlie", Type: elephas.EntityTypePerson})
+	if err != nil {
+		t.Fatalf("create entity: %v", err)
+	}
+
+	if _, err := service.CreateMemory(ctx, elephas.CreateMemoryParams{
+		EntityID:   entity.ID,
+		Content:    "Charlie likes chocolate.",
+		Category:   elephas.MemoryCategoryPreference,
+		Confidence: 1,
+		Metadata:   map[string]any{"topics": []string{"Chocolate", "food"}},
+	}); err != nil {
+		t.Fatalf("create chocolate memory: %v", err)
+	}
+	if _, err := service.CreateMemory(ctx, elephas.CreateMemoryParams{
+		EntityID:   entity.ID,
+		Content:    "Charlie likes travel.",
+		Category:   elephas.MemoryCategoryPreference,
+		Confidence: 1,
+		Metadata:   map[string]any{"topics": []string{"travel"}},
+	}); err != nil {
+		t.Fatalf("create travel memory: %v", err)
+	}
+
+	response, err := service.SearchMemoryGroups(ctx, elephas.SearchQuery{
+		Query:   "likes",
+		GroupBy: elephas.MemorySearchGroupByTopic,
+		Limit:   10,
+	})
+	if err != nil {
+		t.Fatalf("search memory groups: %v", err)
+	}
+	if len(response.Results) != 2 {
+		t.Fatalf("expected two flat results, got %d", len(response.Results))
+	}
+
+	groups := map[string]elephas.MemorySearchGroup{}
+	for _, group := range response.Groups {
+		groups[group.Key] = group
+	}
+	if groups["topic:chocolate"].Count != 1 {
+		t.Fatalf("expected chocolate topic group, got %+v", response.Groups)
+	}
+	if groups["topic:travel"].Count != 1 {
+		t.Fatalf("expected travel topic group, got %+v", response.Groups)
+	}
+}
+
+func TestServiceSearchPreferenceStringsByFoodTopic(t *testing.T) {
+	store, cleanup := newTestSQLiteStore(t)
+	defer cleanup()
+
+	service := elephas.NewService(store)
+	ctx := context.Background()
+
+	entity, err := service.CreateEntity(ctx, elephas.CreateEntityParams{Name: "Charlie", Type: elephas.EntityTypePerson})
+	if err != nil {
+		t.Fatalf("create entity: %v", err)
+	}
+
+	preferences := []string{"can't stand cilantro", "chinese buffets", "all beef hot dogs"}
+	for _, content := range preferences {
+		if _, err := service.CreateMemory(ctx, elephas.CreateMemoryParams{
+			EntityID:   entity.ID,
+			Content:    content,
+			Category:   elephas.MemoryCategoryPreference,
+			Confidence: 1,
+			Metadata:   map[string]any{"topics": []string{"food"}},
+		}); err != nil {
+			t.Fatalf("create preference %q: %v", content, err)
+		}
+	}
+
+	if _, err := service.CreateMemory(ctx, elephas.CreateMemoryParams{
+		EntityID:   entity.ID,
+		Content:    "visited a restaurant last week",
+		Category:   elephas.MemoryCategoryEvent,
+		Confidence: 1,
+		Metadata:   map[string]any{"topics": []string{"food"}},
+	}); err != nil {
+		t.Fatalf("create food event: %v", err)
+	}
+
+	results, err := service.SearchPreferenceStrings(ctx, elephas.PreferenceSearchQuery{
+		Query:    "food preferences",
+		EntityID: &entity.ID,
+		Limit:    10,
+	})
+	if err != nil {
+		t.Fatalf("search preference strings: %v", err)
+	}
+	if len(results) != len(preferences) {
+		t.Fatalf("expected %d preferences, got %+v", len(preferences), results)
+	}
+
+	seen := map[string]bool{}
+	for _, result := range results {
+		seen[result] = true
+	}
+	for _, preference := range preferences {
+		if !seen[preference] {
+			t.Fatalf("expected preference %q in results %+v", preference, results)
+		}
+	}
+}
+
 type recordingCache struct {
 	values      map[string]elephas.EntityContext
 	deleteCount int
