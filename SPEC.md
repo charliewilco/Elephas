@@ -174,6 +174,9 @@ Fields:
 - `metadata` (jsonb)
   - Caller-defined key-value pairs. No schema enforced by Elephas.
   - Example: `{"source_app": "elephas-demo", "language": "en"}`
+  - `topics` is a conventional optional array of normalized topic labels used by grouped
+    retrieval and preference lookup.
+  - Example: `{"topics": ["food", "chocolate"]}`
 
 #### 4.1.2 Entity
 
@@ -374,6 +377,8 @@ neighbors. Depth 0 returns the entity and its memories only.
 
 ```
 SearchMemories(ctx, query) → ([]MemorySearchResult, error)
+SearchMemoryGroups(ctx, query) → (MemorySearchResponse, error)
+SearchPreferenceStrings(ctx, query) → ([]string, error)
 ```
 
 `SearchMemories` query fields:
@@ -384,6 +389,7 @@ SearchMemories(ctx, query) → ([]MemorySearchResult, error)
 - `include_expired` (bool, default false)
 - `include_entity_context` (bool, default false)
   - When true, each result includes the owning entity and its direct relationships.
+- `group_by` (enum, optional) — one of `auto`, `topic`, `category`, or `entity`
 - `limit` (integer, default 20, max 100)
 
 `MemorySearchResult`:
@@ -392,6 +398,35 @@ SearchMemories(ctx, query) → ([]MemorySearchResult, error)
 - `score` (float) — relevance score from the full-text engine
 - `entity` (Entity, nullable) — populated when `include_entity_context` is true
 - `relationships` ([]ResolvedRelationship, nullable)
+
+`MemorySearchResponse`:
+
+- `results` ([]MemorySearchResult) — flat search results
+- `groups` ([]MemorySearchGroup) — grouped view over the same result set
+
+`MemorySearchGroup`:
+
+- `key` (string) — stable group identifier such as `topic:food`
+- `label` (string)
+- `count` (integer)
+- `score` (float) — highest result score in the group
+- `results` ([]MemorySearchResult)
+- `entity`, `category`, or `topic` metadata depending on the grouping mode
+
+`SearchPreferenceStrings` returns the `content` field for matching active `preference`
+memories. It is intended for callers that need a compact array such as:
+
+```json
+["can't stand cilantro", "chinese buffets", "all beef hot dogs"]
+```
+
+Preference string query fields:
+
+- `q` (string, optional) — used to infer a simple topic such as `food` from `food preferences`
+- `topic` (string, optional) — explicit topic filter; takes precedence over inferred topic
+- `entity_id` (uuid, optional)
+- `include_expired` (bool, default false)
+- `limit` (integer, default 50, max 500)
 
 ### 5.6 Ingest Source Operations
 
@@ -429,7 +464,8 @@ Input:
 
 The extractor sends a prompt to the configured LLM requesting that it identify discrete facts
 in the raw text. The extractor prompt instructs the model to return a JSON array of candidate
-memories, each with `content`, `category`, `confidence`, and optional `related_entity_name`.
+memories with retrieval-friendly fields such as `content`, `category`, `confidence`, `topics`,
+`subject`, `related_entities`, and `relationship_type`.
 
 The extractor does not write to storage. It returns `[]CandidateMemory`.
 
@@ -438,8 +474,11 @@ The extractor does not write to storage. It returns `[]CandidateMemory`.
 - `content` (string)
 - `category` (enum)
 - `confidence` (float)
-- `subject_entity_name` (string, nullable) — the entity this candidate is about, by name
-- `related_entity_names` ([]string) — names of other entities mentioned in this fact
+- `topics` ([]string, optional) — short normalized labels such as `food`, `travel`, or
+  `chocolate`
+- `subject` (CandidateEntity, nullable) — the entity this candidate is about
+- `related_entities` ([]CandidateEntity) — other entities mentioned in this fact
+- `relationship_type` (string, optional) — snake_case edge label for relationship candidates
 
 If the model returns malformed JSON or fails, the extract stage returns an error and the
 pipeline aborts without writing anything.
@@ -537,6 +576,8 @@ All IDs are UUIDs unless noted. Errors follow the envelope in Section 7.8.
 | `DELETE` | `/v1/memories/:id` | Delete a memory |
 | `GET` | `/v1/memories` | List memories |
 | `POST` | `/v1/memories/search` | Search memories |
+| `POST` | `/v1/memories/search/grouped` | Search memories and return grouped results |
+| `POST` | `/v1/memories/preferences/search` | Return matching preference content strings |
 
 `POST /v1/memories` body:
 
@@ -582,6 +623,38 @@ All IDs are UUIDs unless noted. Errors follow the envelope in Section 7.8.
   "include_entity_context": false,
   "limit": 20
 }
+```
+
+`POST /v1/memories/search/grouped` body:
+
+```json
+{
+  "q": "string",
+  "entity_id": "uuid | null",
+  "categories": ["preference"],
+  "include_expired": false,
+  "include_entity_context": false,
+  "group_by": "auto | topic | category | entity",
+  "limit": 20
+}
+```
+
+`POST /v1/memories/preferences/search` body:
+
+```json
+{
+  "q": "food preferences",
+  "topic": "food",
+  "entity_id": "uuid | null",
+  "include_expired": false,
+  "limit": 50
+}
+```
+
+The preference search response is a JSON string array:
+
+```json
+["can't stand cilantro", "chinese buffets", "all beef hot dogs"]
 ```
 
 ### 7.2 Entities
@@ -939,8 +1012,10 @@ Extract(ctx, request ExtractRequest) → ([]CandidateMemory, error)
 - `content` (string)
 - `category` (enum)
 - `confidence` (float, 0.0–1.0)
-- `subject_entity_name` (string, nullable)
-- `related_entity_names` ([]string)
+- `topics` ([]string, optional)
+- `subject` (CandidateEntity, nullable)
+- `related_entities` ([]CandidateEntity)
+- `relationship_type` (string, optional)
 
 ### 10.2 Default Extractor Behavior
 
@@ -1043,7 +1118,34 @@ When `include_entity_context` is true, each result is augmented with the owning 
 its first-degree relationships. This allows a caller to retrieve not just the matching memory
 but the broader graph context around the entity it belongs to.
 
-### 12.4 Expired Memory Handling
+### 12.4 Grouped Search
+
+Grouped search returns the same flat memory result set plus a grouped view. The grouping mode
+can be explicit:
+
+- `topic` groups by `memory.metadata.topics`.
+- `category` groups by memory category.
+- `entity` groups by owning entity.
+- `auto` prefers topic groups when topics exist and falls back to category groups.
+
+This supports retrieval workflows where the caller needs to answer questions like "does this
+person like chocolate?" or gather related memories such as food preferences without losing the
+underlying memory records.
+
+### 12.5 Preference String Search
+
+Preference string search is a compact projection over active `preference` memories. It returns
+only memory content strings and can filter by explicit or inferred topic. For example,
+`q: "food preferences"` infers the `food` topic and can return:
+
+```json
+["can't stand cilantro", "chinese buffets", "all beef hot dogs"]
+```
+
+This endpoint is intentionally narrower than general search. It should not return `fact`,
+`event`, `relationship`, or `instruction` memories even when they share the same topic.
+
+### 12.6 Expired Memory Handling
 
 Expired memories are excluded from all search results by default. They remain in the store
 and can be retrieved directly by ID or via list with `include_expired: true`.
