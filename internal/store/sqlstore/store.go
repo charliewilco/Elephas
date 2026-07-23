@@ -935,17 +935,46 @@ func (s *Store) searchQuery(query elephas.SearchQuery, limit int) (string, []any
 func sqliteFTSQuery(query string) string {
 	terms := splitSearchTerms(query)
 	if len(terms) == 0 {
-		return `""`
+		return `"__elephas_no_match__"`
 	}
 
 	parts := make([]string, 0, len(terms))
 	for _, term := range terms {
-		if term == "" {
+		term = strings.TrimSpace(term)
+		if term == "" || isSearchStopword(term) {
+			continue
+		}
+		if isSearchPrefixTerm(term) {
+			parts = append(parts, `"`+strings.ReplaceAll(strings.ToLower(term), `"`, `""`)+`"*`)
 			continue
 		}
 		parts = append(parts, `"`+strings.ReplaceAll(term, `"`, `""`)+`"`)
 	}
+	if len(parts) == 0 {
+		return `"__elephas_no_match__"`
+	}
 	return strings.Join(parts, " AND ")
+}
+
+func isSearchStopword(term string) bool {
+	switch strings.ToLower(strings.TrimSpace(term)) {
+	case "a", "an", "and", "are", "do", "does", "for", "has", "have", "is", "like", "of", "or", "person", "the", "this", "to":
+		return true
+	default:
+		return false
+	}
+}
+
+func isSearchPrefixTerm(term string) bool {
+	if len(term) < 2 || len(strings.Fields(term)) != 1 {
+		return false
+	}
+	for _, r := range term {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			return false
+		}
+	}
+	return true
 }
 
 func splitSearchTerms(query string) []string {

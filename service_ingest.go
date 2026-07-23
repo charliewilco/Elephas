@@ -534,7 +534,7 @@ func executePlannedMemories(ctx context.Context, tx Store, plan ingestPlan) ([]M
 				Content:    step.response.Candidate.Content,
 				Category:   step.response.Candidate.Category,
 				Confidence: step.response.Candidate.Confidence,
-				Metadata:   map[string]any{"created_via": "ingest"},
+				Metadata:   ingestMemoryMetadata("created_via", step.response.Candidate),
 			})
 			if err != nil {
 				return nil, err
@@ -549,7 +549,7 @@ func executePlannedMemories(ctx context.Context, tx Store, plan ingestPlan) ([]M
 				Content:     stringPtr(step.response.Candidate.Content),
 				Confidence:  floatPtr(step.response.Candidate.Confidence),
 				SetMetadata: true,
-				Metadata:    map[string]any{"updated_via": "ingest"},
+				Metadata:    ingestMemoryMetadata("updated_via", step.response.Candidate),
 			})
 			if err != nil {
 				return nil, err
@@ -641,6 +641,9 @@ func validateCandidate(candidate CandidateMemory) error {
 	if candidate.Confidence < 0 || candidate.Confidence > 1 {
 		return NewError(ErrorCodeExtractionFailed, "candidate confidence must be between 0 and 1", nil)
 	}
+	if len(normalizedCandidateTopics(candidate.Topics)) > 8 {
+		return NewError(ErrorCodeExtractionFailed, "candidate topics must contain at most 8 values", nil)
+	}
 	if candidate.Subject != nil && candidate.Subject.Type != "" {
 		if err := validateEntityType(candidate.Subject.Type); err != nil {
 			return err
@@ -654,6 +657,31 @@ func validateCandidate(candidate CandidateMemory) error {
 		}
 	}
 	return nil
+}
+
+func ingestMemoryMetadata(sourceKey string, candidate CandidateMemory) map[string]any {
+	metadata := map[string]any{sourceKey: "ingest"}
+	if topics := normalizedCandidateTopics(candidate.Topics); len(topics) > 0 {
+		metadata["topics"] = topics
+	}
+	return metadata
+}
+
+func normalizedCandidateTopics(topics []string) []string {
+	seen := map[string]struct{}{}
+	result := make([]string, 0, len(topics))
+	for _, topic := range topics {
+		normalized := normalizedTopic(topic)
+		if normalized == "" {
+			continue
+		}
+		if _, ok := seen[normalized]; ok {
+			continue
+		}
+		seen[normalized] = struct{}{}
+		result = append(result, normalized)
+	}
+	return result
 }
 
 func trigramSimilarity(a, b string) float64 {

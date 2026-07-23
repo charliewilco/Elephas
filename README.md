@@ -20,7 +20,7 @@ Current API capabilities include:
 
 - Create/read/update/delete for memories and entities
 - Create/read/delete/list for relationships
-- Memory search
+- Memory search, grouped search, and content-only preference retrieval
 - Entity context retrieval
 - Graph path lookup
 - Health, readiness, and stats endpoints
@@ -187,6 +187,8 @@ Base path: `/v1`
 - `DELETE /memories/{id}`
 - `GET /memories`
 - `POST /memories/search`
+- `POST /memories/search/grouped`
+- `POST /memories/preferences/search`
 
 ### Entities
 
@@ -241,6 +243,8 @@ All non-success responses use:
 | `POST /v1/memories` | `entity_id`, `content`, `category`, optional `confidence`, optional `expires_at`, optional `metadata` | `201` with full `Memory` |
 | `PATCH /v1/memories/{id}` | partial patch of `content`, `confidence`, `expires_at`, `metadata` | `200` with updated `Memory` |
 | `POST /v1/memories/search` | `q`, optional `entity_id`, optional `categories`, optional `include_expired`, optional `include_entity_context`, optional `limit` | `200` with `[]MemorySearchResult` |
+| `POST /v1/memories/search/grouped` | same as memory search plus optional `group_by`: `auto`, `topic`, `category`, or `entity` | `200` with `{ "results": [...], "groups": [...] }` |
+| `POST /v1/memories/preferences/search` | optional `q`, optional `topic`, optional `entity_id`, optional `include_expired`, optional `limit` | `200` with `[]string` of preference content |
 | `POST /v1/relationships` | `from_entity_id`, `to_entity_id`, `type`, optional `weight`, optional `metadata` | `201` with full `Relationship` |
 | `POST /v1/ingest` | `raw_text`, optional `subject_entity_id`, optional `subject_external_id`, optional `extractor_model`, optional `dry_run` | `200` with `IngestResponse` |
 | `POST /v1/graph/path` | `from_entity_id`, `to_entity_id`, `max_depth` | `200` with `{ "path": [...], "found": bool }` |
@@ -301,6 +305,37 @@ curl -X POST http://localhost:8080/v1/memories/search \
   }'
 ```
 
+Search grouped memories:
+
+```bash
+curl -X POST http://localhost:8080/v1/memories/search/grouped \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "q": "likes chocolate",
+    "group_by": "topic",
+    "include_entity_context": true,
+    "limit": 10
+  }'
+```
+
+Return content-only food preferences:
+
+```bash
+curl -X POST http://localhost:8080/v1/memories/preferences/search \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "q": "food preferences",
+    "entity_id": "REPLACE_WITH_ENTITY_ID",
+    "limit": 10
+  }'
+```
+
+Example response:
+
+```json
+["can't stand cilantro", "chinese buffets", "all beef hot dogs"]
+```
+
 Run ingest as a dry run:
 
 ```bash
@@ -328,6 +363,7 @@ curl -X POST http://localhost:8080/v1/graph/path \
 ## Notes
 
 - Ingest requires a configured extractor. Without `ELEPHAS_EXTRACTOR_ENDPOINT` and `ELEPHAS_EXTRACTOR_API_KEY`, `POST /v1/ingest` will return an extractor-unavailable error.
+- Ingested memories may include `metadata.topics`, such as `food`, `travel`, or `chocolate`; grouped search and preference retrieval use those topics when present.
 - Migrations run automatically on startup.
 - SQLite is the easiest backend for local development; Postgres is the default production backend.
 - AGE support exists, but automated coverage is currently lighter than SQLite and core SQL-store coverage.
@@ -363,4 +399,4 @@ The repository includes a draft product spec in [`SPEC.md`](./SPEC.md). The impl
 
 ## License
 
-This project is released under the [The Unlicense](./UNLICENSE).
+This project is released under [The Unlicense](./LICENSE).
